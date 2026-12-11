@@ -1,91 +1,77 @@
 import React, { useEffect, useRef } from 'react';
 
-// CSS px per backing px. The browser's bilinear upscale of this low-res
-// sample approximates the old `backdrop-filter: blur(3px)` at a tiny cost.
+// Each card's frost canvas is position: fixed and lines up with the ocean, so
+// the compositor keeps it in place while scrolling and the card's clip-path
+// just reveals the part behind it. It only repaints when the ink map changes.
+// The one-pixel-per-cell ink map is smoothed up to one backing pixel per
+// FROST_SCALE css px, then the browser's bilinear upscale smooths it again;
+// together they stand in for the old `backdrop-filter: blur(3px)`.
 const FROST_SCALE = 5;
-
 const entries = new Set();
 
-export function updateFrost(map, cell, bg) {
+export function updateFrost(map, cell, bg, version) {
   if (entries.size === 0 || !map) return;
-  const mapW = map.width;
-  const mapH = map.height;
+  const cssW = map.width * cell;
+  const cssH = map.height * cell;
+  const w = Math.ceil(cssW / FROST_SCALE);
+  const h = Math.ceil(cssH / FROST_SCALE);
   entries.forEach((e) => {
-    if (!e.visible || e.bw === 0 || e.bh === 0) return;
-    const r = e.canvas.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return;
-    const ctx = e.ctx;
+    if (!e.visible) return;
+    const key = `${version}|${bg}|${cell}`;
+    if (key === e.key) return;
+    e.key = key;
+    const { canvas, ctx } = e;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
+    if (e.cssW !== cssW || e.cssH !== cssH) {
+      e.cssW = cssW;
+      e.cssH = cssH;
+      canvas.style.width = `${(w * FROST_SCALE)}px`;
+      canvas.style.height = `${(h * FROST_SCALE)}px`;
+    }
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, e.bw, e.bh);
-
-    const sx0 = r.left / cell;
-    const sy0 = r.top / cell;
-    const sw = r.width / cell;
-    const sh = r.height / cell;
-    const cx0 = Math.max(0, sx0);
-    const cy0 = Math.max(0, sy0);
-    const cx1 = Math.min(mapW, sx0 + sw);
-    const cy1 = Math.min(mapH, sy0 + sh);
-    if (cx1 <= cx0 || cy1 <= cy0) return;
-    const kx = e.bw / sw;
-    const ky = e.bh / sh;
-    ctx.drawImage(map, cx0, cy0, cx1 - cx0, cy1 - cy0, (cx0 - sx0) * kx, (cy0 - sy0) * ky, (cx1 - cx0) * kx, (cy1 - cy0) * ky);
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(map, 0, 0, map.width, map.height, 0, 0, cssW / FROST_SCALE, cssH / FROST_SCALE);
   });
 }
 
 export function FrostLayer({ tint }) {
+  const wrapRef = useRef(null);
   const canvasRef = useRef(null);
 
   useEffect(() => {
+    const wrap = wrapRef.current;
     const canvas = canvasRef.current;
     const ctx = canvas && canvas.getContext('2d');
-    if (!ctx) return undefined;
-    const entry = { canvas, ctx, bw: 0, bh: 0, visible: false };
+    if (!wrap || !ctx) return undefined;
+    const entry = { canvas, ctx, cssW: 0, cssH: 0, key: '', visible: false };
 
-    function size(w, h) {
-      const bw = Math.max(1, Math.ceil(w / FROST_SCALE));
-      const bh = Math.max(1, Math.ceil(h / FROST_SCALE));
-      if (bw === entry.bw && bh === entry.bh) return;
-      entry.bw = bw;
-      entry.bh = bh;
-      canvas.width = bw;
-      canvas.height = bh;
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-    }
-    const rect = canvas.getBoundingClientRect();
-    size(rect.width, rect.height);
-
-    let ro = null;
     let io = null;
-    if (typeof ResizeObserver === 'function') {
-      ro = new ResizeObserver((list) => {
-        const box = list[0].contentRect;
-        size(box.width, box.height);
-      });
-      ro.observe(canvas);
-    }
     if (typeof IntersectionObserver === 'function') {
       io = new IntersectionObserver(
         (list) => {
           entry.visible = list[list.length - 1].isIntersecting;
+          if (!entry.visible) entry.key = '';
         },
         { rootMargin: '80px 0px' }
       );
-      io.observe(canvas);
+      io.observe(wrap);
     } else {
       entry.visible = true;
     }
     entries.add(entry);
     return () => {
       entries.delete(entry);
-      if (ro) ro.disconnect();
       if (io) io.disconnect();
     };
   }, []);
 
   return (
-    <span aria-hidden="true" className="frost-layer">
+    <span ref={wrapRef} aria-hidden="true" className="frost-layer">
       <canvas ref={canvasRef} />
       <span style={{ backgroundColor: tint }} />
     </span>

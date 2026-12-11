@@ -29,6 +29,8 @@ const PALETTES = {
 };
 
 const TAU = Math.PI * 2;
+// Lands on every vsync at 60Hz and every other one at 120Hz.
+const FRAME_MS = 14;
 const MAX_WAKE = 360;
 const PAL_INK = 0;
 const PAL_SLATE = 1;
@@ -1181,6 +1183,7 @@ export function OceanCanvas({ isDark }) {
     let frostMapCtx = null;
     let frostImg = null;
     let frostCell = 8;
+    let frostVersion = 0;
 
     let apiCols = 0;
     let apiRows = 0;
@@ -1342,6 +1345,11 @@ export function OceanCanvas({ isDark }) {
           tCtx.beginPath();
           tCtx.arc(dotPos, dotPos, 0.7, 0, TAU);
           tCtx.fill();
+          if (glr) {
+            glr.setBackground(tile, theme.bg);
+            bgGridEl.style.display = 'none';
+            return;
+          }
           bgGridEl.style.backgroundImage = `url(${tile.toDataURL('image/png')})`;
           bgGridEl.style.backgroundRepeat = 'repeat';
           bgGridEl.style.backgroundSize = `${step}px ${step}px`;
@@ -1482,12 +1490,13 @@ export function OceanCanvas({ isDark }) {
         }
       }
       frostMapCtx.putImageData(frostImg, 0, 0);
+      frostVersion++;
       return true;
     }
 
     function syncFrost() {
       const theme = darkRef.current ? PALETTES.dark : PALETTES.light;
-      updateFrost(frostMap, frostCell, theme.bg);
+      updateFrost(frostMap, frostCell, theme.bg, frostVersion);
     }
 
     function draw() {
@@ -1693,7 +1702,6 @@ export function OceanCanvas({ isDark }) {
         'position:fixed;left:8px;bottom:8px;z-index:99;font:11px ui-monospace,monospace;padding:4px 6px;border-radius:6px;background:rgba(0,0,0,.7);color:#fff;pointer-events:none';
       document.body.appendChild(fpsEl);
     }
-    let frostScrollY = -1;
     function loop(now) {
       if (document.hidden) {
         rafId = 0;
@@ -1710,19 +1718,13 @@ export function OceanCanvas({ isDark }) {
         }
       }
       const elapsed = now - last;
-      if (elapsed < 28) {
-        const sy = window.scrollY;
-        if (sy !== frostScrollY) {
-          frostScrollY = sy;
-          syncFrost();
-        }
+      if (elapsed < FRAME_MS) {
         rafId = requestAnimationFrame(loop);
         return;
       }
       const dt = Math.min(0.06, elapsed / 1000);
       last = now;
       engine.update(dt, width, height);
-      frostScrollY = window.scrollY;
       fpsSim++;
       draw();
       rafId = requestAnimationFrame(loop);
