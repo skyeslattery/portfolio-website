@@ -29,6 +29,8 @@ const PALETTES = {
 };
 
 const TAU = Math.PI * 2;
+// Lands on every other vsync at 60Hz and every fourth at 120Hz.
+const FRAME_MS = 28;
 const MAX_WAKE = 360;
 const PAL_INK = 0;
 const PAL_SLATE = 1;
@@ -1181,6 +1183,7 @@ export function OceanCanvas({ isDark }) {
     let frostMapCtx = null;
     let frostImg = null;
     let frostCell = 8;
+    let frostVersion = 0;
 
     let apiCols = 0;
     let apiRows = 0;
@@ -1342,6 +1345,11 @@ export function OceanCanvas({ isDark }) {
           tCtx.beginPath();
           tCtx.arc(dotPos, dotPos, 0.7, 0, TAU);
           tCtx.fill();
+          if (glr) {
+            glr.setBackground(tile, theme.bg);
+            bgGridEl.style.display = 'none';
+            return;
+          }
           bgGridEl.style.backgroundImage = `url(${tile.toDataURL('image/png')})`;
           bgGridEl.style.backgroundRepeat = 'repeat';
           bgGridEl.style.backgroundSize = `${step}px ${step}px`;
@@ -1482,12 +1490,13 @@ export function OceanCanvas({ isDark }) {
         }
       }
       frostMapCtx.putImageData(frostImg, 0, 0);
+      frostVersion++;
       return true;
     }
 
     function syncFrost() {
       const theme = darkRef.current ? PALETTES.dark : PALETTES.light;
-      updateFrost(frostMap, frostCell, theme.bg);
+      updateFrost(frostMap, frostCell, theme.bg, frostVersion);
     }
 
     function draw() {
@@ -1710,7 +1719,7 @@ export function OceanCanvas({ isDark }) {
         }
       }
       const elapsed = now - last;
-      if (elapsed < 28) {
+      if (elapsed < FRAME_MS) {
         const sy = window.scrollY;
         if (sy !== frostScrollY) {
           frostScrollY = sy;

@@ -1,19 +1,31 @@
 import React, { useEffect, useRef } from 'react';
 
-// CSS px per backing px. The browser's bilinear upscale of this low-res
-// sample approximates the old `backdrop-filter: blur(3px)` at a tiny cost.
-const FROST_SCALE = 5;
-
+// Backing stores hold one pixel per ocean cell, matching the ink map they copy;
+// the browser's bilinear upscale of that sample stands in for the old
+// `backdrop-filter: blur(3px)`.
 const entries = new Set();
 
-export function updateFrost(map, cell, bg) {
+export function updateFrost(map, cell, bg, version) {
   if (entries.size === 0 || !map) return;
   const mapW = map.width;
   const mapH = map.height;
   entries.forEach((e) => {
-    if (!e.visible || e.bw === 0 || e.bh === 0) return;
+    if (!e.visible || e.cssW <= 0 || e.cssH <= 0) return;
+    const bw = Math.ceil(e.cssW / cell) + 1;
+    const bh = Math.ceil(e.cssH / cell) + 1;
+    if (bw !== e.bw || bh !== e.bh) {
+      e.bw = bw;
+      e.bh = bh;
+      e.canvas.width = bw;
+      e.canvas.height = bh;
+      e.ctx.imageSmoothingEnabled = true;
+      e.key = '';
+    }
     const r = e.canvas.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return;
+    const key = `${version}|${bg}|${Math.round((r.left * 4) / cell)}|${Math.round((r.top * 4) / cell)}`;
+    if (key === e.key) return;
+    e.key = key;
     const ctx = e.ctx;
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, e.bw, e.bh);
@@ -40,18 +52,11 @@ export function FrostLayer({ tint }) {
     const canvas = canvasRef.current;
     const ctx = canvas && canvas.getContext('2d');
     if (!ctx) return undefined;
-    const entry = { canvas, ctx, bw: 0, bh: 0, visible: false };
+    const entry = { canvas, ctx, bw: 0, bh: 0, cssW: 0, cssH: 0, key: '', visible: false };
 
     function size(w, h) {
-      const bw = Math.max(1, Math.ceil(w / FROST_SCALE));
-      const bh = Math.max(1, Math.ceil(h / FROST_SCALE));
-      if (bw === entry.bw && bh === entry.bh) return;
-      entry.bw = bw;
-      entry.bh = bh;
-      canvas.width = bw;
-      canvas.height = bh;
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
+      entry.cssW = w;
+      entry.cssH = h;
     }
     const rect = canvas.getBoundingClientRect();
     size(rect.width, rect.height);
