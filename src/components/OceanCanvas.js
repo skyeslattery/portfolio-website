@@ -29,8 +29,8 @@ const PALETTES = {
 };
 
 const TAU = Math.PI * 2;
-// Lands on every other vsync at 60Hz and every fourth at 120Hz.
-const FRAME_MS = 28;
+// Lands on every vsync at 60Hz and every other one at 120Hz.
+const FRAME_MS = 14;
 const MAX_WAKE = 360;
 const PAL_INK = 0;
 const PAL_SLATE = 1;
