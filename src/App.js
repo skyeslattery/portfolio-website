@@ -50,7 +50,6 @@ export default function App() {
   const [navRevealed, setNavRevealed] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
 
-  const scrollingUntilRef = useRef(0);
   const sectionRefs = useRef({});
   const sectionBoundsRef = useRef(null);
   const scrollTickingRef = useRef(false);
@@ -101,7 +100,6 @@ export default function App() {
     updateScrollSection();
 
     function onScroll() {
-      scrollingUntilRef.current = performance.now() + 180;
       if (scrollTickingRef.current) return;
       scrollTickingRef.current = true;
       requestAnimationFrame(() => {
@@ -157,7 +155,7 @@ export default function App() {
           : 'text-[#141311] selection:bg-[#141311] selection:text-[#f0ede6]'
       }`}
     >
-      <OceanCanvas isDark={isDark} scrollingUntilRef={scrollingUntilRef} />
+      <OceanCanvas isDark={isDark} />
 
       <div className="relative z-10">
         <header

@@ -1128,7 +1128,7 @@ function createUnderwaterEngine() {
   return { init, update, render };
 }
 
-export function OceanCanvas({ isDark, scrollingUntilRef }) {
+export function OceanCanvas({ isDark }) {
   const bgGridRef = useRef(null);
   const canvasRef = useRef(null);
   const darkRef = useRef(isDark);
@@ -1558,14 +1558,12 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
         rafId = 0;
         return;
       }
-      const scrollingUntil = scrollingUntilRef ? scrollingUntilRef.current : 0;
-      const minFrameMs = now < scrollingUntil ? 110 : 32;
       const elapsed = now - last;
-      if (elapsed < minFrameMs) {
+      if (elapsed < 28) {
         rafId = requestAnimationFrame(loop);
         return;
       }
-      const dt = Math.min(0.05, elapsed / 1000);
+      const dt = Math.min(0.06, elapsed / 1000);
       last = now;
       engine.update(dt, width, height);
       draw();
@@ -1592,7 +1590,7 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
       drawRef.current = null;
       syncGridRef.current = null;
     };
-  }, [scrollingUntilRef]);
+  }, []);
 
   useEffect(() => {
     if (syncGridRef.current) syncGridRef.current();
