@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { OceanCanvas } from './components/OceanCanvas';
 import { LogoMark } from './components/Logos';
+import { FrostLayer } from './components/Frost';
 import { EXPERIENCES, NAV_SECTIONS, PROJECTS } from './data/portfolio';
 
 function getThemeTokens(dark) {
@@ -17,11 +18,9 @@ function getThemeTokens(dark) {
     borderSubtle: dark ? 'rgba(255,255,255,0.08)' : 'rgba(20,19,17,0.10)',
     dot: dark ? '#8e887d' : '#6c6860',
     hoverBorder: dark ? 'rgba(242,237,228,0.22)' : 'rgba(20,19,17,0.24)',
+    glassTint: dark ? 'rgba(12,12,14,0.38)' : 'rgba(252,250,245,0.66)',
     glassStyle: {
-      backgroundColor: dark ? 'rgba(12,12,14,0.38)' : 'rgba(252,250,245,0.66)',
       border: dark ? '1px solid rgba(255,255,255,0.10)' : '1px solid rgba(20,19,17,0.11)',
-      backdropFilter: 'blur(3px)',
-      WebkitBackdropFilter: 'blur(3px)',
       boxShadow: dark ? '0 8px 24px rgba(0,0,0,0.30)' : '0 8px 24px rgba(20,18,15,0.05)'
     },
     chipStyle: {
@@ -236,7 +235,8 @@ export default function App() {
               </h2>
               <div className="h-px flex-1 border-t" style={{ borderColor: tokens.borderSubtle }} />
             </div>
-            <div className="rounded-xl p-7 md:p-8 space-y-4" style={tokens.glassStyle}>
+            <div className="glass rounded-xl p-7 md:p-8 flex flex-col gap-4" style={tokens.glassStyle}>
+              <FrostLayer tint={tokens.glassTint} />
               <p className="text-sm font-light leading-relaxed" style={{ color: tokens.body }}>
                 cornell cs '27, nyc. i love working on backend infrastructure, distributed systems, and ai/ml :D
               </p>
@@ -258,7 +258,8 @@ export default function App() {
               </h2>
               <div className="h-px flex-1 border-t" style={{ borderColor: tokens.borderSubtle }} />
             </div>
-            <div className="rounded-xl" style={tokens.glassStyle}>
+            <div className="glass rounded-xl" style={tokens.glassStyle}>
+              <FrostLayer tint={tokens.glassTint} />
               {EXPERIENCES.map((exp, idx) => (
                 <div
                   key={exp.company}
@@ -331,8 +332,9 @@ export default function App() {
                       ...tokens.glassStyle,
                       '--brand': isDark ? proj.accentDark : proj.accentLight
                     }}
-                    className={`proj-row rounded-xl px-5 py-4 md:px-6 ${isOpen ? 'is-open' : ''}`}
+                    className={`glass proj-row rounded-xl px-5 py-4 md:px-6 ${isOpen ? 'is-open' : ''}`}
                   >
+                    <FrostLayer tint={tokens.glassTint} />
                     <div
                       className="flex flex-wrap items-center justify-between gap-3 cursor-pointer"
                       onClick={(ev) => {
@@ -442,9 +444,10 @@ export default function App() {
               <div className="h-px flex-1 border-t" style={{ borderColor: tokens.borderSubtle }} />
             </div>
             <div
-              className="rounded-xl px-6 py-5 md:px-7 md:py-5 flex flex-col md:flex-row md:items-center justify-between gap-5"
+              className="glass rounded-xl px-6 py-5 md:px-7 md:py-5 flex flex-col md:flex-row md:items-center justify-between gap-5"
               style={tokens.glassStyle}
             >
+              <FrostLayer tint={tokens.glassTint} />
               <p className="text-lg font-light" style={{ color: tokens.title }}>
                 let's build something
               </p>

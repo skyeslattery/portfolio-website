@@ -16,6 +16,32 @@ section {
   height: 100lvh;
 }
 
+.glass {
+  position: relative;
+  isolation: isolate;
+}
+
+.frost-layer {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.frost-layer > * {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.frost-layer > canvas {
+  will-change: transform;
+}
+
 #nav-header {
   will-change: transform, opacity;
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { updateFrost } from './Frost';
 
 const BAYER4 = [
   [0 / 16, 8 / 16, 2 / 16, 10 / 16],
@@ -1171,6 +1172,11 @@ export function OceanCanvas({ isDark }) {
     let glyphSlotPx = 24;
     let cachedFontKey = '';
     let bgGridKey = '';
+    let glyphInk = null;
+    let frostMap = null;
+    let frostMapCtx = null;
+    let frostImg = null;
+    let frostCell = 8;
 
     let apiCols = 0;
     let apiRows = 0;
@@ -1388,7 +1394,95 @@ export function OceanCanvas({ isDark }) {
       glyphPadPx = padPx;
       glyphSlotPx = slotPx;
       glyphCacheKey = key;
+      measureGlyphInk(glyphCount, slotPx, cellPx);
       return true;
+    }
+
+    // Average ink colour of every atlas glyph over one cell. Painting this as
+    // one pixel per cell gives the box-blurred ocean the glass cards show.
+    function measureGlyphInk(glyphCount, slotPx, cellPx) {
+      glyphInk = null;
+      let px;
+      try {
+        px = glyphCtx.getImageData(0, 0, glyphCanvas.width, glyphCanvas.height).data;
+      } catch (err) {
+        return;
+      }
+      const stride = glyphCanvas.width;
+      const area = cellPx * cellPx;
+      const ink = new Uint8ClampedArray(15 * (glyphCount + 1) * 4);
+      for (let b = 0; b < 15; b++) {
+        for (let g = 1; g <= glyphCount; g++) {
+          let r = 0;
+          let gr = 0;
+          let bl = 0;
+          let a = 0;
+          const x0 = (g - 1) * slotPx;
+          const y0 = b * slotPx;
+          for (let y = y0; y < y0 + slotPx; y++) {
+            let o = (y * stride + x0) * 4;
+            for (let x = 0; x < slotPx; x++, o += 4) {
+              const al = px[o + 3];
+              if (al === 0) continue;
+              r += px[o] * al;
+              gr += px[o + 1] * al;
+              bl += px[o + 2] * al;
+              a += al;
+            }
+          }
+          const o = (b * (glyphCount + 1) + g) * 4;
+          if (a > 0) {
+            ink[o] = r / a;
+            ink[o + 1] = gr / a;
+            ink[o + 2] = bl / a;
+            ink[o + 3] = a / area;
+          }
+        }
+      }
+      glyphInk = ink;
+    }
+
+    function paintFrostMap(cols, rows, glyphMax) {
+      if (!glyphInk || typeof document.createElement !== 'function') return false;
+      if (!frostMap) {
+        frostMap = document.createElement('canvas');
+        frostMapCtx = frostMap.getContext('2d');
+        if (!frostMapCtx) {
+          frostMap = null;
+          return false;
+        }
+      }
+      if (frostMap.width !== cols || frostMap.height !== rows || !frostImg) {
+        frostMap.width = cols;
+        frostMap.height = rows;
+        frostImg = frostMapCtx.createImageData(cols, rows);
+      }
+      const data = frostImg.data;
+      data.fill(0);
+      const stride = glyphMax + 1;
+      for (let b = 0; b < 15; b++) {
+        const len = bucketLens[b];
+        const list = buckets[b];
+        for (let i = 0; i < len; i++) {
+          const idx = list[i];
+          let gIdx = Math.ceil(gridVal[idx] * glyphMax);
+          if (gIdx < 1) gIdx = 1;
+          else if (gIdx > glyphMax) gIdx = glyphMax;
+          const src = (b * stride + gIdx) * 4;
+          const dst = idx * 4;
+          data[dst] = glyphInk[src];
+          data[dst + 1] = glyphInk[src + 1];
+          data[dst + 2] = glyphInk[src + 2];
+          data[dst + 3] = glyphInk[src + 3];
+        }
+      }
+      frostMapCtx.putImageData(frostImg, 0, 0);
+      return true;
+    }
+
+    function syncFrost() {
+      const theme = darkRef.current ? PALETTES.dark : PALETTES.light;
+      updateFrost(frostMap, frostCell, theme.bg);
     }
 
     function draw() {
@@ -1520,6 +1614,10 @@ export function OceanCanvas({ isDark }) {
           }
         }
       }
+      if (useAtlas && paintFrostMap(cols, rows, glyphMax)) {
+        frostCell = cell;
+        syncFrost();
+      }
     }
 
     function resize() {
@@ -1553,6 +1651,7 @@ export function OceanCanvas({ isDark }) {
 
     let last = performance.now();
     let rafId = 0;
+    let frostScrollY = -1;
     function loop(now) {
       if (document.hidden) {
         rafId = 0;
@@ -1560,12 +1659,18 @@ export function OceanCanvas({ isDark }) {
       }
       const elapsed = now - last;
       if (elapsed < 28) {
+        const sy = window.scrollY;
+        if (sy !== frostScrollY) {
+          frostScrollY = sy;
+          syncFrost();
+        }
         rafId = requestAnimationFrame(loop);
         return;
       }
       const dt = Math.min(0.06, elapsed / 1000);
       last = now;
       engine.update(dt, width, height);
+      frostScrollY = window.scrollY;
       draw();
       rafId = requestAnimationFrame(loop);
     }
