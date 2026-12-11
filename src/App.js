@@ -101,7 +101,7 @@ export default function App() {
     updateScrollSection();
 
     function onScroll() {
-      scrollingUntilRef.current = performance.now() + 140;
+      scrollingUntilRef.current = performance.now() + 180;
       if (scrollTickingRef.current) return;
       scrollTickingRef.current = true;
       requestAnimationFrame(() => {
@@ -153,8 +153,8 @@ export default function App() {
     <div
       className={`min-h-screen overflow-x-clip antialiased ${
         isDark
-          ? 'bg-[#09090a] text-[#f2ede4] selection:bg-[#f2ede4] selection:text-[#09090a]'
-          : 'bg-[#f0ede6] text-[#141311] selection:bg-[#141311] selection:text-[#f0ede6]'
+          ? 'text-[#f2ede4] selection:bg-[#f2ede4] selection:text-[#09090a]'
+          : 'text-[#141311] selection:bg-[#141311] selection:text-[#f0ede6]'
       }`}
     >
       <OceanCanvas isDark={isDark} scrollingUntilRef={scrollingUntilRef} />
