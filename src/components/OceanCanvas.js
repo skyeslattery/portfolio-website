@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { updateFrost } from './Frost';
+import { createGlyphRenderer } from './GlyphGL';
 
 const BAYER4 = [
   [0 / 16, 8 / 16, 2 / 16, 10 / 16],
@@ -1142,8 +1143,11 @@ export function OceanCanvas({ isDark }) {
     const canvas = canvasRef.current;
     const bgGridEl = bgGridRef.current;
     if (!canvas || !bgGridEl) return undefined;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return undefined;
+    const params = new URLSearchParams(window.location.search);
+    const glr = params.get('renderer') === '2d' ? null : createGlyphRenderer(canvas);
+    const ctx = glr ? null : canvas.getContext('2d');
+    if (!glr && !ctx) return undefined;
+    let instData = new Float32Array(0);
 
     const engine = createUnderwaterEngine();
     let width = Math.max(300, Math.round(canvas.clientWidth || window.innerWidth || 1280));
@@ -1351,7 +1355,7 @@ export function OceanCanvas({ isDark }) {
     function ensureGlyphAtlas(theme, cell) {
       const key = `${theme.bg}|${dpr}|${cell}`;
       if (glyphCacheKey === key && glyphCanvas) return true;
-      if (typeof ctx.drawImage !== 'function' || typeof document.createElement !== 'function') return false;
+      if ((ctx && typeof ctx.drawImage !== 'function') || typeof document.createElement !== 'function') return false;
       if (!glyphCanvas) {
         const c = document.createElement('canvas');
         if (!c || typeof c.getContext !== 'function') return false;
@@ -1394,6 +1398,7 @@ export function OceanCanvas({ isDark }) {
       glyphPadPx = padPx;
       glyphSlotPx = slotPx;
       glyphCacheKey = key;
+      if (glr) glr.markAtlasDirty();
       measureGlyphInk(glyphCount, slotPx, cellPx);
       return true;
     }
@@ -1509,7 +1514,9 @@ export function OceanCanvas({ isDark }) {
       engine.render(renderApi);
 
       const useAtlas = ensureGlyphAtlas(theme, cell);
-      if (useAtlas) {
+      if (glr) {
+        if (!useAtlas) return;
+      } else if (useAtlas) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.imageSmoothingEnabled = false;
         if (prevDirtyW > 0 && prevDirtyH > 0) {
@@ -1574,7 +1581,32 @@ export function OceanCanvas({ isDark }) {
       const padPx = glyphPadPx;
       const slotPx = glyphSlotPx;
 
-      for (let b = 0; b < 15; b++) {
+      if (glr) {
+        let n = 0;
+        for (let b = 0; b < 15; b++) n += bucketLens[b];
+        if (instData.length < n * 4) instData = new Float32Array(Math.max(n * 4, instData.length * 2));
+        let o = 0;
+        for (let b = 0; b < 15; b++) {
+          const len = bucketLens[b];
+          const list = buckets[b];
+          const sy = b * slotPx;
+          for (let i = 0; i < len; i++) {
+            const idx = list[i];
+            const gy = (idx / cols) | 0;
+            const gx = idx - gy * cols;
+            let gIdx = Math.ceil(gridVal[idx] * glyphMax);
+            if (gIdx < 1) gIdx = 1;
+            else if (gIdx > glyphMax) gIdx = glyphMax;
+            instData[o++] = gx * cellPx - padPx;
+            instData[o++] = gy * cellPx - padPx;
+            instData[o++] = (gIdx - 1) * slotPx;
+            instData[o++] = sy;
+          }
+        }
+        glr.draw(glyphCanvas, instData, n, slotPx);
+      }
+
+      for (let b = 0; !glr && b < 15; b++) {
         const len = bucketLens[b];
         if (len === 0) continue;
         const list = buckets[b];
@@ -1633,7 +1665,7 @@ export function OceanCanvas({ isDark }) {
       dpr = nextDpr;
       canvas.width = width * dpr;
       canvas.height = height * dpr;
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (ctx) ctx.setTransform(1, 0, 0, 1, 0, 0);
       prevDirtyX = 0;
       prevDirtyY = 0;
       prevDirtyW = width;
@@ -1651,11 +1683,31 @@ export function OceanCanvas({ isDark }) {
 
     let last = performance.now();
     let rafId = 0;
+    let fpsEl = null;
+    let fpsStart = last;
+    let fpsRaf = 0;
+    let fpsSim = 0;
+    if (params.has('fps')) {
+      fpsEl = document.createElement('div');
+      fpsEl.style.cssText =
+        'position:fixed;left:8px;bottom:8px;z-index:99;font:11px ui-monospace,monospace;padding:4px 6px;border-radius:6px;background:rgba(0,0,0,.7);color:#fff;pointer-events:none';
+      document.body.appendChild(fpsEl);
+    }
     let frostScrollY = -1;
     function loop(now) {
       if (document.hidden) {
         rafId = 0;
         return;
+      }
+      if (fpsEl) {
+        fpsRaf++;
+        if (now - fpsStart >= 1000) {
+          const k = 1000 / (now - fpsStart);
+          fpsEl.textContent = `${glr ? 'webgl2' : '2d'} · screen ${Math.round(fpsRaf * k)}fps · sim ${Math.round(fpsSim * k)}fps`;
+          fpsStart = now;
+          fpsRaf = 0;
+          fpsSim = 0;
+        }
       }
       const elapsed = now - last;
       if (elapsed < 28) {
@@ -1671,6 +1723,7 @@ export function OceanCanvas({ isDark }) {
       last = now;
       engine.update(dt, width, height);
       frostScrollY = window.scrollY;
+      fpsSim++;
       draw();
       rafId = requestAnimationFrame(loop);
     }
@@ -1692,6 +1745,7 @@ export function OceanCanvas({ isDark }) {
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (fpsEl) fpsEl.remove();
       drawRef.current = null;
       syncGridRef.current = null;
     };
