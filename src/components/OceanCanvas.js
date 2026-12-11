@@ -1702,7 +1702,6 @@ export function OceanCanvas({ isDark }) {
         'position:fixed;left:8px;bottom:8px;z-index:99;font:11px ui-monospace,monospace;padding:4px 6px;border-radius:6px;background:rgba(0,0,0,.7);color:#fff;pointer-events:none';
       document.body.appendChild(fpsEl);
     }
-    let frostScrollY = -1;
     function loop(now) {
       if (document.hidden) {
         rafId = 0;
@@ -1720,18 +1719,12 @@ export function OceanCanvas({ isDark }) {
       }
       const elapsed = now - last;
       if (elapsed < FRAME_MS) {
-        const sy = window.scrollY;
-        if (sy !== frostScrollY) {
-          frostScrollY = sy;
-          syncFrost();
-        }
         rafId = requestAnimationFrame(loop);
         return;
       }
       const dt = Math.min(0.06, elapsed / 1000);
       last = now;
       engine.update(dt, width, height);
-      frostScrollY = window.scrollY;
       fpsSim++;
       draw();
       rafId = requestAnimationFrame(loop);
