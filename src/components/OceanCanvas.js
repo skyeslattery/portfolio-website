@@ -35,7 +35,9 @@ const MAX_WAKE = 360;
 const PAL_INK = 0;
 const PAL_SLATE = 1;
 const PAL_TAUPE = 2;
-const SWIRL_DIRS = [1, -1, -1, 1];
+const SWIRL_DIRS = [1, -1, 1, -1];
+const PATH_CAP = 20;
+const PATH_SAMPLE_DT = 0.1;
 const POW072_N = 4096;
 const POW072_LUT = new Float32Array(POW072_N + 1);
 for (let i = 0; i <= POW072_N; i++) {
@@ -139,6 +141,14 @@ function createUnderwaterEngine() {
   const wakePal = new Array(MAX_WAKE);
   let wakeCount = 0;
   let wakeHead = 0;
+  // Recent head positions per creature — used to push trailers off exact tracks.
+  const pathX = [new Float64Array(PATH_CAP), new Float64Array(PATH_CAP), new Float64Array(PATH_CAP), new Float64Array(PATH_CAP)];
+  const pathY = [new Float64Array(PATH_CAP), new Float64Array(PATH_CAP), new Float64Array(PATH_CAP), new Float64Array(PATH_CAP)];
+  const pathLen = new Int32Array(4);
+  const pathHead = new Int32Array(4);
+  const pathAcc = new Float64Array(4);
+  // Stable peel side for each ordered pair so trailers don't flip-flop back onto a track.
+  const peelSide = new Int8Array(16);
 
   const mantaLeadX = new Float64Array(7);
   const mantaLeadY = new Float64Array(7);
@@ -524,26 +534,66 @@ function createUnderwaterEngine() {
         }
       }
 
+      const pairSide = peelSide[idx * 4 + j];
       const headingDot = hCos * oCos + hSin * oSin;
-      if (headingDot > 0.35) {
-        const headDist = Math.hypot(rx, ry);
-        const wakeBand = minSep * 2.1;
-        if (headDist < wakeBand && headDist > 0.001) {
-          const along = rx * oCos + ry * oSin;
-          if (along > 0) {
-            const perpSigned = -rx * oSin + ry * oCos;
-            const peelSide = perpSigned >= 0 ? -1 : 1;
-            const uWake = smoothstep(1 - headDist / wakeBand);
-            if (uWake * 0.85 > maxUrgency) maxUrgency = uWake * 0.85;
-            avoidX += -oSin * peelSide * uWake * 2.1;
-            avoidY += oCos * peelSide * uWake * 2.1;
+      // Long drafting corridor behind the other creature's current body.
+      const along = rx * oCos + ry * oSin;
+      const perp = -rx * oSin + ry * oCos;
+      const corridorLen = minSep * 6.5;
+      const corridorHalf = minSep * 1.85;
+      if (along > -minSep * 0.5 && along < corridorLen) {
+        const lat = Math.abs(perp);
+        if (lat < corridorHalf) {
+          const alongU = 1 - clamp(along / corridorLen, 0, 1);
+          const latU = smoothstep(1 - lat / corridorHalf);
+          const draftU = alongU * latU * (0.4 + 0.6 * clamp(headingDot, 0, 1));
+          if (draftU > 0.06) {
+            if (draftU > maxUrgency) maxUrgency = draftU;
+            avoidX += -oSin * pairSide * draftU * 4.2;
+            avoidY += oCos * pairSide * draftU * 4.2;
+            // Break lock-on: push wander toward a cross-track heading and briefly slow.
+            if (draftU > 0.22 && headingDot > 0.4) {
+              cr.wanderAngle = wrapAngle(other.heading + pairSide * (1.05 + rand() * 0.55));
+              if (cr.wanderTimer > 0.4) cr.wanderTimer = 0.4;
+              cr.speed = Math.min(cr.speed, cr.baseSpeed * (1 - draftU * 0.22));
+            }
+          }
+        }
+      }
+
+      // Repel from the other creature's recent track, not just its live body.
+      const hist = pathLen[j];
+      if (hist > 0) {
+        const trackHalf = minSep * 1.55;
+        let bestD = trackHalf;
+        let bestK = -1;
+        for (let k = 0; k < hist; k++) {
+          const ddx = headX - pathX[j][k];
+          const ddy = headY - pathY[j][k];
+          const d = Math.hypot(ddx, ddy);
+          if (d < bestD) {
+            bestD = d;
+            bestK = k;
+          }
+        }
+        if (bestK >= 0) {
+          const uTrack = smoothstep(1 - bestD / trackHalf);
+          if (uTrack > 0.04) {
+            if (uTrack > maxUrgency) maxUrgency = uTrack;
+            avoidX += -oSin * pairSide * uTrack * 3.2;
+            avoidY += oCos * pairSide * uTrack * 3.2;
+            const awayX = headX - pathX[j][bestK];
+            const awayY = headY - pathY[j][bestK];
+            const awayLen = Math.hypot(awayX, awayY) || 1;
+            avoidX += (awayX / awayLen) * uTrack * 1.8;
+            avoidY += (awayY / awayLen) * uTrack * 1.8;
           }
         }
       }
 
       accumulateProbeAvoid(other.x, other.y, 1.0, minSep);
       accumulateProbeAvoid(other.spine[oMidIdx].x, other.spine[oMidIdx].y, 0.95, minSep);
-      accumulateProbeAvoid(other.spine[oTailIdx].x, other.spine[oTailIdx].y, 0.72, minSep);
+      accumulateProbeAvoid(other.spine[oTailIdx].x, other.spine[oTailIdx].y, 0.85, minSep);
     }
 
     steerX += avoidX;
@@ -568,6 +618,20 @@ function createUnderwaterEngine() {
     cr.y += Math.sin(cr.heading) * cr.speed * dt;
     cr.x = clamp(cr.x, -0.05 * m, w + 0.05 * m);
     cr.y = clamp(cr.y, -0.05 * m, h + 0.05 * m);
+
+    pathAcc[idx] += dt;
+    if (pathAcc[idx] >= PATH_SAMPLE_DT) {
+      pathAcc[idx] = 0;
+      let slot;
+      if (pathLen[idx] < PATH_CAP) {
+        slot = pathLen[idx]++;
+      } else {
+        slot = pathHead[idx];
+        pathHead[idx] = (pathHead[idx] + 1) % PATH_CAP;
+      }
+      pathX[idx][slot] = cr.x;
+      pathY[idx][slot] = cr.y;
+    }
 
     solveSpine(cr);
   }
@@ -745,6 +809,16 @@ function createUnderwaterEngine() {
     state.time = 0;
     wakeCount = 0;
     wakeHead = 0;
+    for (let i = 0; i < 4; i++) {
+      pathLen[i] = 0;
+      pathHead[i] = 0;
+      pathAcc[i] = 0;
+    }
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        peelSide[i * 4 + j] = ((i + j) & 1) === 0 ? 1 : -1;
+      }
+    }
     createCreatures(state.width, state.height);
     state.initialized = true;
   }
