@@ -10,6 +10,12 @@ section {
   contain: layout style;
 }
 
+.ocean-layer {
+  width: 100vw;
+  height: 100vh;
+  height: 100lvh;
+}
+
 #nav-header {
   will-change: transform, opacity;
 }

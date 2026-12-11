@@ -28,6 +28,10 @@ const PALETTES = {
 
 const TAU = Math.PI * 2;
 const MAX_WAKE = 360;
+const PAL_INK = 0;
+const PAL_SLATE = 1;
+const PAL_TAUPE = 2;
+const SWIRL_DIRS = [1, -1, -1, 1];
 const POW072_N = 4096;
 const POW072_LUT = new Float32Array(POW072_N + 1);
 for (let i = 0; i <= POW072_N; i++) {
@@ -63,11 +67,12 @@ function smoothstep(t) {
 }
 
 function palToId(pal) {
-  return pal === 'slate' ? 1 : pal === 'taupe' ? 2 : 0;
+  if (typeof pal === 'number') return pal;
+  return pal === 'slate' ? PAL_SLATE : pal === 'taupe' ? PAL_TAUPE : PAL_INK;
 }
 
 function getCellSize(width) {
-  return Math.max(4, Math.min(10, Math.round(width / 142)));
+  return Math.max(6, Math.min(10, Math.round(width / 142)));
 }
 
 function makeSpine(x, y, heading, count, segLengths) {
@@ -397,8 +402,10 @@ function createUnderwaterEngine() {
 
     cr.wanderTimer -= dt;
     if (cr.wanderTimer <= 0) {
-      cr.wanderTimer = 1.6 + rand() * 2.2;
-      cr.wanderAngle = wrapAngle(cr.heading + (rand() - 0.5) * 1.15);
+      const isSlug = cr.kind === 'slug';
+      cr.wanderTimer = (isSlug ? 1.3 : 1.6) + rand() * (isSlug ? 1.8 : 2.2);
+      const spread = isSlug ? 1.75 : 1.25;
+      cr.wanderAngle = wrapAngle(cr.heading + (rand() - 0.5) * spread);
     }
 
     let steerX = Math.cos(cr.wanderAngle) * 0.85;
@@ -431,15 +438,17 @@ function createUnderwaterEngine() {
       const cx = w * 0.5 - cr.x;
       const cy = h * 0.5 - cr.y;
       const cLen = Math.hypot(cx, cy) || 1;
-      const swirlDir = idx % 2 === 0 ? 1 : -1;
+      const swirlDir = SWIRL_DIRS[idx] || 1;
       steerX += (-cy / cLen) * 0.35 * swirlDir;
       steerY += (cx / cLen) * 0.35 * swirlDir;
     }
 
     const headX = cr.x;
     const headY = cr.y;
-    const vx = Math.cos(cr.heading) * cr.speed;
-    const vy = Math.sin(cr.heading) * cr.speed;
+    const hCos = Math.cos(cr.heading);
+    const hSin = Math.sin(cr.heading);
+    const vx = hCos * cr.speed;
+    const vy = hSin * cr.speed;
     const midIdx = Math.floor(cr.spine.length * 0.42);
     const midX = cr.spine[midIdx].x;
     const midY = cr.spine[midIdx].y;
@@ -448,19 +457,43 @@ function createUnderwaterEngine() {
     let avoidY = 0;
     let maxUrgency = 0;
 
+    function accumulateProbeAvoid(px, py, wProbe, minSep) {
+      const dx = headX - px;
+      const dy = headY - py;
+      const dist = Math.hypot(dx, dy);
+      const targetSep = minSep * wProbe * 1.35;
+      if (dist < targetSep && dist > 0.001) {
+        const u = smoothstep(1 - dist / targetSep);
+        if (u > maxUrgency) maxUrgency = u;
+        const strength = u * 3.8;
+        const nx = dx / dist;
+        const ny = dy / dist;
+        avoidX += nx * strength;
+        avoidY += ny * strength;
+        const side = nx * -hSin + ny * hCos >= 0 ? 1 : -1;
+        avoidX += -ny * side * strength * 0.65;
+        avoidY += nx * side * strength * 0.65;
+      }
+      const mdx = midX - px;
+      const mdy = midY - py;
+      const mDist = Math.hypot(mdx, mdy);
+      if (mDist < targetSep * 0.9 && mDist > 0.001) {
+        const mStrength = smoothstep(1 - mDist / (targetSep * 0.9)) * 1.8;
+        avoidX += (mdx / mDist) * mStrength;
+        avoidY += (mdy / mDist) * mStrength;
+      }
+    }
+
     for (let j = 0; j < state.creatures.length; j++) {
       if (j === idx) continue;
       const other = state.creatures[j];
       const oMidIdx = Math.floor(other.spine.length * 0.45);
       const oTailIdx = Math.floor(other.spine.length * 0.78);
-      const probes = [
-        [other.x, other.y, 1.0],
-        [other.spine[oMidIdx].x, other.spine[oMidIdx].y, 0.95],
-        [other.spine[oTailIdx].x, other.spine[oTailIdx].y, 0.72]
-      ];
       const minSep = cr.radius + other.radius;
-      const ovx = Math.cos(other.heading) * other.speed;
-      const ovy = Math.sin(other.heading) * other.speed;
+      const oCos = Math.cos(other.heading);
+      const oSin = Math.sin(other.heading);
+      const ovx = oCos * other.speed;
+      const ovy = oSin * other.speed;
 
       const rx = other.x - headX;
       const ry = other.y - headY;
@@ -476,55 +509,45 @@ function createUnderwaterEngine() {
         if (cpaDist < cpaClear) {
           const timeFactor = 1 - (tCpa / 2.8) * 0.55;
           const urgency = smoothstep(1 - cpaDist / cpaClear) * timeFactor;
-          maxUrgency = Math.max(maxUrgency, urgency);
+          if (urgency > maxUrgency) maxUrgency = urgency;
           const dirLen = cpaDist > 0.001 ? cpaDist : 1;
-          const nx = cpaDist > 0.001 ? cpaDx / dirLen : -Math.sin(cr.heading);
-          const ny = cpaDist > 0.001 ? cpaDy / dirLen : Math.cos(cr.heading);
-          const cross = Math.cos(cr.heading) * -ry - Math.sin(cr.heading) * -rx;
+          const nx = cpaDist > 0.001 ? cpaDx / dirLen : -hSin;
+          const ny = cpaDist > 0.001 ? cpaDy / dirLen : hCos;
+          const cross = hCos * -ry - hSin * -rx;
           const bankSign = cross >= 0 ? 1 : -1;
-          avoidX += (nx * 1.6 - Math.sin(cr.heading) * bankSign * 1.35) * urgency * 2.2;
-          avoidY += (ny * 1.6 + Math.cos(cr.heading) * bankSign * 1.35) * urgency * 2.2;
+          avoidX += (nx * 1.6 - hSin * bankSign * 1.35) * urgency * 2.2;
+          avoidY += (ny * 1.6 + hCos * bankSign * 1.35) * urgency * 2.2;
         }
       }
 
-      for (let k = 0; k < probes.length; k++) {
-        const px = probes[k][0];
-        const py = probes[k][1];
-        const wProbe = probes[k][2];
-        const dx = headX - px;
-        const dy = headY - py;
-        const dist = Math.hypot(dx, dy);
-        const targetSep = minSep * wProbe * 1.35;
-        if (dist < targetSep && dist > 0.001) {
-          const u = smoothstep(1 - dist / targetSep);
-          maxUrgency = Math.max(maxUrgency, u);
-          const strength = u * 3.8;
-          const nx = dx / dist;
-          const ny = dy / dist;
-          avoidX += nx * strength;
-          avoidY += ny * strength;
-          const side = nx * -Math.sin(cr.heading) + ny * Math.cos(cr.heading) >= 0 ? 1 : -1;
-          avoidX += -ny * side * strength * 0.65;
-          avoidY += nx * side * strength * 0.65;
-        }
-        const mdx = midX - px;
-        const mdy = midY - py;
-        const mDist = Math.hypot(mdx, mdy);
-        if (mDist < targetSep * 0.9 && mDist > 0.001) {
-          const mStrength = smoothstep(1 - mDist / (targetSep * 0.9)) * 1.8;
-          avoidX += (mdx / mDist) * mStrength;
-          avoidY += (mdy / mDist) * mStrength;
+      const headingDot = hCos * oCos + hSin * oSin;
+      if (headingDot > 0.35) {
+        const headDist = Math.hypot(rx, ry);
+        const wakeBand = minSep * 2.1;
+        if (headDist < wakeBand && headDist > 0.001) {
+          const along = rx * oCos + ry * oSin;
+          if (along > 0) {
+            const perpSigned = -rx * oSin + ry * oCos;
+            const peelSide = perpSigned >= 0 ? -1 : 1;
+            const uWake = smoothstep(1 - headDist / wakeBand);
+            if (uWake * 0.85 > maxUrgency) maxUrgency = uWake * 0.85;
+            avoidX += -oSin * peelSide * uWake * 2.1;
+            avoidY += oCos * peelSide * uWake * 2.1;
+          }
         }
       }
+
+      accumulateProbeAvoid(other.x, other.y, 1.0, minSep);
+      accumulateProbeAvoid(other.spine[oMidIdx].x, other.spine[oMidIdx].y, 0.95, minSep);
+      accumulateProbeAvoid(other.spine[oTailIdx].x, other.spine[oTailIdx].y, 0.72, minSep);
     }
 
     steerX += avoidX;
     steerY += avoidY;
 
     const desiredAngle = Math.atan2(steerY, steerX);
-    if (maxUrgency > 0.35) {
-      cr.wanderAngle = wrapAngle(desiredAngle);
-      cr.wanderTimer = Math.max(cr.wanderTimer, 0.9);
+    if (maxUrgency > 0.45 && cr.wanderTimer > 0.45) {
+      cr.wanderTimer = 0.45;
     }
     const angleDelta = wrapAngle(desiredAngle - cr.heading);
     const turnLimit = cr.maxTurn * (1 + maxUrgency * 1.15);
@@ -1122,9 +1145,11 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
     if (!ctx) return undefined;
 
     const engine = createUnderwaterEngine();
-    let width = Math.max(300, window.innerWidth || 1280);
-    let height = Math.max(240, window.innerHeight || 720);
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let width = Math.max(300, Math.round(canvas.clientWidth || window.innerWidth || 1280));
+    let height = Math.max(240, Math.round(canvas.clientHeight || window.innerHeight || 720));
+    let dpr = Math.min(Math.round(window.devicePixelRatio || 1) || 1, 2);
+    let hasSized = false;
+    let engineInitialized = false;
 
     let gridCap = 0;
     let gridVal = new Float32Array(0);
@@ -1141,8 +1166,9 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
     let glyphCanvas = null;
     let glyphCtx = null;
     let glyphCacheKey = '';
-    let glyphSlot = 13;
-    let glyphSlotPx = 26;
+    let glyphCellPx = 16;
+    let glyphPadPx = 4;
+    let glyphSlotPx = 24;
     let cachedFontKey = '';
     let bgGridKey = '';
 
@@ -1185,18 +1211,19 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
       cols: 0,
       rows: 0,
       cell: 8,
-      stampPoint(x, y, val, pal = 'ink') {
+      stampPoint(x, y, val, pal = PAL_INK) {
         const gx = Math.floor(x / apiCell);
         const gy = Math.floor(y / apiCell);
         const v = val < 0 ? 0 : val > 1 ? 1 : val;
         writeCell(gx, gy, v, palToId(pal));
       },
-      stampDisc(cx, cy, r, weight = 1, pal = 'ink', ditherAmt = 0.22) {
+      stampDisc(cx, cy, r, weight = 1, pal = PAL_INK, ditherAmt = 0.22) {
         const cell = apiCell;
         const rEdge = r + apiEdgePad;
         const rEdgeSq = rEdge * rEdge;
         const invREdge = 1 / rEdge;
         const ditherScale = ditherAmt * 0.85;
+        const maxPossible = weight + 0.5 * ditherScale;
         const palId = palToId(pal);
 
         const pad = r + cell;
@@ -1209,8 +1236,11 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
         for (let gy = minR; gy <= maxR; gy++) {
           const dy = gy * cell + halfCell - cy;
           const dySq = dy * dy;
+          const rowOff = gy * apiCols;
           const bayerRow = BAYER4[gy & 3];
           for (let gx = minC; gx <= maxC; gx++) {
+            const cIdx = rowOff + gx;
+            if (gridVal[cIdx] >= maxPossible && gridPal[cIdx] === palId) continue;
             const dx = gx * cell + halfCell - cx;
             const dSq = dx * dx + dySq;
             if (dSq <= rEdgeSq) {
@@ -1222,7 +1252,7 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
           }
         }
       },
-      stampCapsule(ax, ay, bx, by, rA, rB, weight = 1, pal = 'ink', ditherAmt = 0.22) {
+      stampCapsule(ax, ay, bx, by, rA, rB, weight = 1, pal = PAL_INK, ditherAmt = 0.22) {
         const cell = apiCell;
         const edgePad = apiEdgePad;
         const sx = bx - ax;
@@ -1233,6 +1263,7 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
         const maxR = (rA > rB ? rA : rB) + edgePad;
         const maxRSq = maxR * maxR;
         const ditherScale = ditherAmt * 0.85;
+        const maxPossible = weight + 0.5 * ditherScale;
         const palId = palToId(pal);
 
         const pad = (rA > rB ? rA : rB) + cell;
@@ -1245,8 +1276,11 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
         for (let gy = minR; gy <= maxRCell; gy++) {
           const py = gy * cell + halfCell;
           const pyAy = py - ay;
+          const rowOff = gy * apiCols;
           const bayerRow = BAYER4[gy & 3];
           for (let gx = minC; gx <= maxC; gx++) {
+            const cIdx = rowOff + gx;
+            if (gridVal[cIdx] >= maxPossible && gridPal[cIdx] === palId) continue;
             const px = gx * cell + halfCell;
             const pxAx = px - ax;
             let t = 0;
@@ -1272,7 +1306,7 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
           }
         }
       },
-      stampLine(ax, ay, bx, by, thickness = 1.5, weight = 1, pal = 'ink', ditherAmt = 0.18) {
+      stampLine(ax, ay, bx, by, thickness = 1.5, weight = 1, pal = PAL_INK, ditherAmt = 0.18) {
         this.stampCapsule(ax, ay, bx, by, thickness, thickness, weight, pal, ditherAmt);
       }
     };
@@ -1280,12 +1314,30 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
     function syncBgGridStyle() {
       const theme = darkRef.current ? PALETTES.dark : PALETTES.light;
       const cell = getCellSize(width);
-      const key = `${theme.bg}|${cell}`;
+      const key = `${theme.bg}|${cell}|${dpr}`;
       if (bgGridKey === key) return;
       bgGridKey = key;
       const step = cell * 2;
       const dotPos = cell * 0.4 + 0.55;
       bgGridEl.style.backgroundColor = theme.bg;
+      if (typeof document.createElement === 'function') {
+        const tile = document.createElement('canvas');
+        const tilePx = step * dpr;
+        tile.width = tilePx;
+        tile.height = tilePx;
+        const tCtx = tile.getContext && tile.getContext('2d');
+        if (tCtx) {
+          tCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          tCtx.fillStyle = theme.gridDot;
+          tCtx.beginPath();
+          tCtx.arc(dotPos, dotPos, 0.7, 0, TAU);
+          tCtx.fill();
+          bgGridEl.style.backgroundImage = `url(${tile.toDataURL('image/png')})`;
+          bgGridEl.style.backgroundRepeat = 'repeat';
+          bgGridEl.style.backgroundSize = `${step}px ${step}px`;
+          return;
+        }
+      }
       bgGridEl.style.backgroundImage = `radial-gradient(circle at ${dotPos}px ${dotPos}px, ${theme.gridDot} 0.65px, transparent 0.75px)`;
       bgGridEl.style.backgroundSize = `${step}px ${step}px`;
     }
@@ -1304,7 +1356,9 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
       }
       const pad = 2;
       const slot = cell + pad * 2;
-      const slotPx = Math.ceil(slot * dpr);
+      const cellPx = cell * dpr;
+      const padPx = pad * dpr;
+      const slotPx = cellPx + padPx * 2;
       const glyphCount = GLYPHS.length - 1;
       const wPx = glyphCount * slotPx;
       const hPx = 15 * slotPx;
@@ -1315,8 +1369,7 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
         glyphCtx.setTransform(1, 0, 0, 1, 0, 0);
         glyphCtx.clearRect(0, 0, wPx, hPx);
       }
-      const scaleX = slotPx / slot;
-      glyphCtx.setTransform(scaleX, 0, 0, scaleX, 0, 0);
+      glyphCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       glyphCtx.font = `600 ${Math.ceil(cell * 1.28)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       glyphCtx.textAlign = 'center';
       glyphCtx.textBaseline = 'middle';
@@ -1331,7 +1384,8 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
           glyphCtx.fillText(GLYPHS[gIdx], (gIdx - 1) * slot + halfSlot, cy);
         }
       }
-      glyphSlot = slot;
+      glyphCellPx = cellPx;
+      glyphPadPx = padPx;
       glyphSlotPx = slotPx;
       glyphCacheKey = key;
       return true;
@@ -1360,8 +1414,25 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
 
       engine.render(renderApi);
 
-      if (prevDirtyW > 0 && prevDirtyH > 0) {
-        ctx.clearRect(prevDirtyX, prevDirtyY, prevDirtyW, prevDirtyH);
+      const useAtlas = ensureGlyphAtlas(theme, cell);
+      if (useAtlas) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        if (prevDirtyW > 0 && prevDirtyH > 0) {
+          ctx.clearRect(prevDirtyX * dpr, prevDirtyY * dpr, prevDirtyW * dpr, prevDirtyH * dpr);
+        }
+      } else {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (prevDirtyW > 0 && prevDirtyH > 0) {
+          ctx.clearRect(prevDirtyX, prevDirtyY, prevDirtyW, prevDirtyH);
+        }
+        const fontKey = `ascii|${cell}`;
+        if (cachedFontKey !== fontKey) {
+          ctx.font = `600 ${Math.ceil(cell * 1.28)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          cachedFontKey = fontKey;
+        }
       }
 
       bucketLens.fill(0);
@@ -1402,21 +1473,11 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
         prevDirtyH = 0;
       }
 
-      const useAtlas = ensureGlyphAtlas(theme, cell);
-      if (!useAtlas) {
-        const fontKey = `ascii|${cell}`;
-        if (cachedFontKey !== fontKey) {
-          ctx.font = `600 ${Math.ceil(cell * 1.28)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          cachedFontKey = fontKey;
-        }
-      }
-
       const palRamps = [theme.ink, theme.slate, theme.taupe];
       const halfCell = cell * 0.5;
       const glyphMax = GLYPHS.length - 1;
-      const slot = glyphSlot;
+      const cellPx = glyphCellPx;
+      const padPx = glyphPadPx;
       const slotPx = glyphSlotPx;
 
       for (let b = 0; b < 15; b++) {
@@ -1432,7 +1493,17 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
             let gIdx = Math.ceil(gridVal[idx] * glyphMax);
             if (gIdx < 1) gIdx = 1;
             else if (gIdx > glyphMax) gIdx = glyphMax;
-            ctx.drawImage(glyphCanvas, (gIdx - 1) * slotPx, sy, slotPx, slotPx, gx * cell - 2, gy * cell - 2, slot, slot);
+            ctx.drawImage(
+              glyphCanvas,
+              (gIdx - 1) * slotPx,
+              sy,
+              slotPx,
+              slotPx,
+              gx * cellPx - padPx,
+              gy * cellPx - padPx,
+              slotPx,
+              slotPx
+            );
           }
         } else {
           const palId = (b / 5) | 0;
@@ -1452,19 +1523,29 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
     }
 
     function resize() {
-      width = Math.max(300, window.innerWidth || 1280);
-      height = Math.max(240, window.innerHeight || 720);
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const nextW = Math.max(300, Math.round(canvas.clientWidth || window.innerWidth || 1280));
+      const nextH = Math.max(240, Math.round(canvas.clientHeight || window.innerHeight || 720));
+      const nextDpr = Math.min(Math.round(window.devicePixelRatio || 1) || 1, 2);
+      if (hasSized && nextW === width && Math.abs(nextH - height) <= 160 && nextDpr === dpr) {
+        return;
+      }
+      hasSized = true;
+      width = nextW;
+      height = nextH;
+      dpr = nextDpr;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       prevDirtyX = 0;
       prevDirtyY = 0;
       prevDirtyW = width;
       prevDirtyH = height;
       cachedFontKey = '';
       syncBgGridStyle();
-      engine.init(width, height);
+      if (!engineInitialized) {
+        engine.init(width, height);
+        engineInitialized = true;
+      }
     }
 
     drawRef.current = draw;
@@ -1478,7 +1559,7 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
         return;
       }
       const scrollingUntil = scrollingUntilRef ? scrollingUntilRef.current : 0;
-      const minFrameMs = now < scrollingUntil ? 45 : 15.5;
+      const minFrameMs = now < scrollingUntil ? 110 : 32;
       const elapsed = now - last;
       if (elapsed < minFrameMs) {
         rafId = requestAnimationFrame(loop);
@@ -1520,10 +1601,10 @@ export function OceanCanvas({ isDark, scrollingUntilRef }) {
 
   return (
     <>
-      <div ref={bgGridRef} className="fixed inset-0 z-0 pointer-events-none" />
+      <div ref={bgGridRef} className="fixed top-0 left-0 ocean-layer z-0 pointer-events-none" />
       <canvas
         ref={canvasRef}
-        className="fixed inset-0 w-screen h-screen z-0 pointer-events-none"
+        className="fixed top-0 left-0 ocean-layer z-0 pointer-events-none"
         style={{ transform: 'translateZ(0)' }}
       />
     </>
