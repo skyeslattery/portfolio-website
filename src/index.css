@@ -2,17 +2,50 @@
 @tailwind components;
 @tailwind utilities;
 
-@keyframes glow {
-  0%, 100% { 
-    opacity: 0.7;
-    filter: brightness(1);
-  }
-  50% { 
-    opacity: 1;
-    filter: brightness(1.1);
-  }
+html {
+  scroll-behavior: smooth;
 }
 
-.animate-glow {
-  animation: glow 3s ease-in-out infinite;
+section {
+  contain: layout style;
+}
+
+#nav-header {
+  will-change: transform, opacity;
+}
+
+.logo-chip {
+  transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.exp-row:hover .logo-chip,
+.proj-row:hover .logo-chip {
+  color: color-mix(in srgb, var(--brand, currentColor) 62%, currentColor) !important;
+  border-color: color-mix(in srgb, var(--brand, currentColor) 22%, transparent) !important;
+  background-color: color-mix(in srgb, var(--brand, currentColor) 6%, transparent) !important;
+}
+
+.proj-row {
+  transition: border-color 0.2s ease;
+}
+
+.proj-row:hover,
+#theme-toggle:hover {
+  border-color: var(--row-hover-border, rgba(255, 255, 255, 0.22)) !important;
+}
+
+.proj-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.22s ease, opacity 0.2s ease;
+}
+
+.proj-row.is-open .proj-drawer {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.proj-drawer > div {
+  overflow: hidden;
 }
